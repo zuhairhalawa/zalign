@@ -1,0 +1,184 @@
+# zalign
+
+**Put the papyrus where the ink model expects it.**
+
+The surface volumes that ink models read are cut along a mesh. The mesh is
+smooth; the papyrus sheet is not. In places the sheet sits 20–30 µm above or below
+the middle layer, and the `ink_9um` models are sensitive to that.
+
+zalign measures the sheet depth region by region from the CT intensity alone
+(no labels, no model output), re-centres every column on the sheet, and then pools
+the stack exactly as villa's `prepare_9um_isotropic_input` does. The official villa
+ink inference runs on the result unchanged.
+
+![Before and after on the held-out regions](docs/img/before_after.png)
+
+## Results, honestly
+
+All 14 published `ink_9um` checkpoints, scored on the three held-out validation
+regions of the public `ink_9um` labels (no checkpoint trained on them). AUC inside
+each validation mask. I built the method on PHerc. 0814 and 0139, then froze it
+([protocol](experiments/PROTOCOL.md)) before scoring PHerc. 1667.
+
+| Region | Role | Checkpoints | Official (mean) | zalign (mean) | Both (mean) | zalign better | Both better | Worst change, both |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PHerc. 0814 | tuning | 14 | 0.865 | 0.870 (+0.004) | 0.870 (+0.005) | 10/14 | 11/14 | -0.006 |
+| PHerc. 0139 | tuning | 14 | 0.870 | 0.877 (+0.007) | 0.878 (+0.007) | 6/14 | 10/14 | -0.003 |
+| PHerc. 1667 | test | 14 | 0.899 | 0.893 (-0.005) | 0.900 (+0.002) | 5/14 | 7/14 | -0.012 |
+| All three |  | 42 | 0.878 | 0.880 (+0.002) | 0.883 (+0.005) | 21/42 | 28/42 | -0.012 |
+
+"Both" = the mean of the predictions from the official input and the zalign input.
+
+What this says:
+
+- **The last published checkpoint (seed42 step-75000) improves on all three
+  regions:** 0.874 → 0.881, 0.774 → 0.828, 0.870 → 0.883. It was the checkpoint
+  in the picture above before the test region was scored.
+- **Across all checkpoints the average gain is small** (+0.002 for zalign alone,
+  +0.005 for both). On the untouched test region, zalign alone was slightly worse
+  on average (−0.005); the early checkpoints (step 10k–20k) lose the most.
+- **"Both" is the safe way to use it:** better on 28 of 42 pairs, worst loss −0.012.
+
+![AUC for every checkpoint](docs/img/auc_all_checkpoints.png)
+
+Full table: [docs/results.md](docs/results.md).
+
+### Round 2: averaging over depth
+
+After the test above I tried two more label-free ideas, with the plan
+[fixed in advance](experiments/PROTOCOL.md): average predictions over several
+depths (one model layer = 4 raw layers up and down), and let the model's own
+confidence pick the depth. AUC change against the official input, all 14
+checkpoints:
+
+| Method | PHerc. 0814 | PHerc. 0139 | PHerc. 1667 | All | Better | Worst |
+| --- | --- | --- | --- | --- | --- | --- |
+| zalign | +0.0042 | +0.0072 | -0.0052 | +0.0021 | 21/42 | -0.0335 |
+| both | +0.0047 | +0.0073 | +0.0019 | +0.0046 | 29/42 | -0.0123 |
+| D3o (control) | +0.0012 | +0.0061 | +0.0031 | +0.0035 | 33/42 | -0.0054 |
+| D3z | +0.0084 | +0.0097 | -0.0033 | +0.0050 | 23/42 | -0.0281 |
+| D6 | +0.0065 | +0.0112 | +0.0032 | +0.0070 | 31/42 | -0.0103 |
+| Pick | +0.0035 | +0.0022 | -0.0055 | +0.0001 | 18/42 | -0.0429 |
+
+- **D6** (mean of six inputs: official, ±1 model layer, zalign, zalign ±1) is the
+  best recipe: +0.007 on average, better on 31 of 42, worst −0.010.
+- About half of that comes from depth averaging alone (the control **D3o**, without
+  zalign: +0.0035). zalign adds the other half.
+- Letting confidence pick one depth did not work (+0.000).
+- Nothing reached the +0.01 gain on every region that I set as the bar, so I stopped
+  here. Table: [docs/round2.md](docs/round2.md). (Tiny differences from the table above
+  come from rounding the averaged predictions.)
+
+To run D6: `zalign prepare` with `--extra-shift -4`, `0` and `4`, plus
+`--mode none` with the same three shifts, then `zalign mean` on the six predictions.
+
+
+## Why this matters
+
+The `ink_9um` model card says it plainly:
+
+> If a checkpoint is not responding well on your data, it might just be a z layer
+> offset; the models can be quite sensitive to it.
+
+Today the fix is manual: try `--layer-start/--layer-end` and look. That has three limits:
+
+1. **One offset per segment.** The sheet moves up and down within a segment
+   (below: ±30 µm across 20 mm of PHerc. 0139), so no single offset fits everywhere.
+2. **Only ±2 layers of room.** The prepared 21-layer input leaves 2 spare layers on
+   each side of the 17-layer model window. zalign resamples the full 109-layer
+   2.4 µm stack instead.
+3. **It needs ground truth to choose.** On a scroll with no known text there is
+   nothing to compare against. zalign's choice comes from the CT alone.
+
+![The measured sheet against the mesh](docs/img/why.png)
+
+## Use it
+
+```bash
+pip install git+https://github.com/zuhairhalawa/zalign
+# 1. depth-aligned input (instead of prepare_9um_isotropic_input)
+zalign prepare <2.4um-surface-volume.zarr | https://...zarr> aligned.zarr --preview depth.png
+# 2. the official villa inference, unchanged
+python -m vesuvius.ink_detection.inference.infer aligned.zarr step-075000.pth pred_zalign.tif
+```
+
+For the safest result, also run the model on the official input and average the
+two predictions ("both" in the tables):
+
+```bash
+python -m vesuvius.ink_detection.preprocessing.prepare_9um_isotropic_input src.zarr official.zarr
+python -m vesuvius.ink_detection.inference.infer official.zarr step-075000.pth pred_official.tif
+zalign mean pred_official.tif pred_zalign.tif pred_both.tif
+```
+
+`zalign prepare` reads level 2 of a 2.4 µm surface volume (a local path or straight
+from the open-data bucket) and writes the same Zarr layout, shape and chunking as
+villa's preparation: `(21, Y, X)` uint8, group `0`, chunks `(21, 128, 128)`.
+
+| Option | What it does |
+| --- | --- |
+| `--mode local` (default) | Flatten the sheet to the segment's own median depth |
+| `--mode none` | No alignment. Byte-identical to villa's `prepare_9um_isotropic_input` (checked on the full PHerc. 0814 segment) |
+| `--mode calibrated [--target-shift T]` | Move the sheet to a fixed depth T (default 0: onto the mesh) instead of the median. Experimental, see Limits |
+| `--extra-shift K` | Add a constant K raw layers on top |
+| `--max-shift N` | Largest correction per region, in 2.4 µm layers (default 12) |
+| `--write-field f.tif` | Save the applied shift per pixel (float32) |
+| `--preview depth.png` | Save a picture of the measured sheet depth |
+
+Other commands: `zalign field <surface-volume> depth.tif` writes only the measured
+depth map; `zalign mean a.tif b.tif out.tif` averages predictions.
+
+Speed: the full PHerc. 0814 segment (2130 × 3455 pixels at 9.6 µm, 109 layers) takes
+23 seconds and 2.3 GB of memory on an M-series laptop CPU.
+
+## How it works
+
+1. **Profiles.** Average the 109-layer stack over 8 × 8 pixel blocks (77 µm), using
+   only non-zero voxels, and smooth lightly in depth and across blocks.
+2. **Find the sheet.** In each block, take the intensity peak nearest the middle
+   layer (within ±16 layers), with sub-layer precision and a prominence score.
+3. **Make it smooth and safe.** Turn the clear peaks into a smooth field (weighted
+   Gaussian, about 0.5 mm), then search again within ±6 layers of that field, so a
+   block that jumped to a neighbouring wrap is pulled back. Clamp to ±12 layers.
+4. **Re-centre and pool.** Subtract the segment median, sample every column at its
+   own depth (linear interpolation in z), then take the official 84 centred layers
+   and pool 4 → 1, exactly like `prepare_9um_isotropic_input`.
+
+## Reproduce
+
+```bash
+# data: level 2 of the surface volume around each validation region, the labels, the checkpoints
+python scripts/fetch_zarr.py <surface-volume url> data/sv/pherc1667-w029.zarr --level 2 --roi 2688 5557 4480 7603
+# official vs zalign for all checkpoints (runs the official villa inference)
+python experiments/eval_heldout.py pherc1667-w029 --variants official zalign --checkpoints data/ckpt/seed4*/step-*.pth
+python experiments/summarize.py          # tables -> docs/results.md
+python experiments/make_figures.py --variant zalign --checkpoint seed42/step-075000
+```
+
+The evaluation crops a window around each validation region with its origin on
+the model's 128-pixel tile grid, so the model tiles the region as it would on the
+whole segment (this reproduces the published 0.874 AUC for seed42 step-75000 on
+PHerc. 0814). Tiling alone moves AUC by about ±0.01, so treat single small
+differences with care.
+
+## Limits
+
+- The gain is small on average and not consistent across checkpoints (see the
+  chart). It helps most where a checkpoint responds poorly to the official input.
+  Averaging with the official input removes most of the downside.
+- Built and tested for 2.4 µm surface volumes pooled for the `ink_9um` family.
+- The best overall depth differs between segments (on PHerc. 0814 the models like
+  the stack moved deeper; on PHerc. 0139 they do not). zalign removes the variation
+  *inside* a segment; it does not guess that overall depth. A label-free way to set
+  it is open work; `--mode calibrated` is there to try it, but no target value is
+  validated yet.
+- The sheet finder follows the brightest band near the mesh. Where two wraps touch,
+  it can pick the wrong one; the field smoothing limits the damage, and the
+  preview shows where it happened.
+- It moves each column along z. It does not fix the mesh itself.
+
+## Data and licence
+
+Code: MIT. Scroll data: Vesuvius Challenge open data
+([licence](https://dl.ash2txt.org/LICENSE.txt)). Labels and checkpoints: the
+public `ink_9um` release. The images show the published validation regions only.

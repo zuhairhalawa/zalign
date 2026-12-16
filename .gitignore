@@ -1,0 +1,9 @@
+.venv/
+villa/
+data/
+runs/
+*.log
+__pycache__/
+*.egg-info/
+.DS_Store
+experiments/*.npy

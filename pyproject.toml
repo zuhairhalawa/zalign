@@ -1,0 +1,34 @@
+[project]
+name = "zalign"
+version = "0.1.0"
+description = "Label-free depth alignment of Herculaneum surface volumes before 9 µm ink detection"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "zarr>=3",
+    "numcodecs>=0.13",
+    "fsspec",
+    "aiohttp",
+    "tifffile",
+    "imagecodecs",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+zalign = "zalign.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["zalign"]
+
+[tool.setuptools.package-data]
+zalign = ["calibration.json"]

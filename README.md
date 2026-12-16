@@ -161,6 +161,24 @@ whole segment (this reproduces the published 0.874 AUC for seed42 step-75000 on
 PHerc. 0814). Tiling alone moves AUC by about ±0.01, so treat single small
 differences with care.
 
+## Related work
+
+- **Depth windows, directions and averaging, checked on held-out data.** A
+  pre-registered study posted in the Vesuvius Challenge Discord (`#robots`,
+  20 Oct 2026; code at
+  [Sartoshirelli/villa](https://github.com/Sartoshirelli/villa/tree/evidence-w035-2026-09/pherc0841-heldout);
+  villa [PR #1946](https://github.com/ScrollPrize/villa/pull/1946)) used the same
+  three validation regions plus three held-out PHerc. 0841 segments. It found that
+  choosing the depth direction matters most, and that averaging seeds, windows or
+  test-time augmentation never beat the *best single run* (0 of 6 segments). The
+  tables here compare against the official input of the *same* checkpoint, not
+  against the best run, so the two results answer different questions. Running both
+  depth directions, as that study suggests, can be combined with zalign.
+- **Global depth sweeps.** villa
+  [PR #1872](https://github.com/ScrollPrize/villa/pull/1872) added a sweep over
+  checkpoints, depth windows and directions. zalign differs in moving the depth
+  region by region, from the CT alone.
+
 ## Limits
 
 - The gain is small on average and not consistent across checkpoints (see the

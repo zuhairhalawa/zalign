@@ -1,9 +1,10 @@
 """zalign command line.
 
   zalign prepare SRC OUT     write a depth-aligned 21-layer input for 9 µm ink models
+  zalign prepare-d6 SRC DIR  write the six inputs of the D6 recipe (recommended)
   zalign field SRC OUT.tif   write only the measured sheet-depth map (and a preview)
-  zalign mean A.tif B.tif OUT.tif
-                             average two ink predictions (official input + zalign input)
+  zalign mean A.tif B.tif [...] OUT.tif
+                             average ink predictions (e.g. the six D6 predictions)
 
 SRC is a 2.4 µm surface volume (OME-Zarr group, local path or https URL).
 """
@@ -107,6 +108,47 @@ def cmd_prepare(a) -> int:
     return 0
 
 
+D6_SET = (  # (name, local alignment?, extra shift in 2.4 µm layers)
+    ("official", False, 0.0), ("official_m4", False, -4.0), ("official_p4", False, 4.0),
+    ("zalign", True, 0.0), ("zalign_m4", True, -4.0), ("zalign_p4", True, 4.0),
+)
+
+
+def cmd_prepare_d6(a) -> int:
+    """Measure the sheet once, then write the six D6 inputs into one folder."""
+    t0 = time.time()
+    src = open_level(a.src, a.level)
+    if len(src.shape) != 3 or src.dtype != np.uint8:
+        raise SystemExit(f"expected a 3D uint8 stack, got {src.shape} {src.dtype}")
+    if src.shape[0] < INPUT_Z:
+        raise SystemExit(f"need at least {INPUT_Z} layers of 2.4 µm data, got {src.shape[0]}")
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    print(f"reading {a.src} level {a.level} {tuple(src.shape)}", flush=True)
+    vol = np.asarray(src[:])
+    field = estimate_field(vol, FieldParams(max_shift=a.max_shift))
+    local, ref = compute_shift(field, "local", None, 0.0)
+    for name, aligned, extra in D6_SET:
+        if aligned:
+            data = pool_21(vol, local + np.float32(extra))
+        elif extra:
+            data = pool_21(vol, np.full(vol.shape[1:], extra, np.float32))
+        else:
+            data = pool_21(vol)
+        attrs = {"format": FORMAT_TAG, "source": str(a.src), "source_level": str(a.level),
+                 "source_shape_zyx": list(vol.shape),
+                 "zalign": {"set": "d6", "input": name, "aligned": aligned, "extra_shift": extra,
+                            "reference_shift": ref if aligned else 0.0}}
+        write_input_zarr(out / f"{name}.zarr", data, attrs, overwrite=a.overwrite)
+        print(f"wrote {out / (name + '.zarr')}", flush=True)
+    if a.preview:
+        save_preview(Path(a.preview), field.shift, field.confidence > 0)
+    print(json.dumps(field.stats, indent=1))
+    print(f"done in {time.time() - t0:.1f}s. Run the ink model on each of the six inputs, "
+          f"then: zalign mean <six prediction TIFFs> pred_d6.tif")
+    return 0
+
+
 def cmd_field(a) -> int:
     import tifffile
     src = open_level(a.src, a.level)
@@ -155,6 +197,15 @@ def main(argv=None) -> int:
     p.add_argument("--preview", help="also write a PNG of the measured sheet depth")
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(func=cmd_prepare)
+
+    d = sub.add_parser("prepare-d6", help="write the six inputs of the D6 recipe (recommended)")
+    d.add_argument("src", help="2.4 µm surface volume (OME-Zarr group, path or https URL)")
+    d.add_argument("out", help="output folder; gets official*.zarr and zalign*.zarr")
+    d.add_argument("--level", default="2", help="pyramid level to read (default 2 = 9.6 µm XY)")
+    d.add_argument("--max-shift", type=int, default=12, help="largest correction per region (2.4 µm layers)")
+    d.add_argument("--preview", help="also write a PNG of the measured sheet depth")
+    d.add_argument("--overwrite", action="store_true")
+    d.set_defaults(func=cmd_prepare_d6)
 
     f = sub.add_parser("field", help="measure the sheet depth only")
     f.add_argument("src")

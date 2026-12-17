@@ -56,7 +56,8 @@ Letting model confidence pick the depth did not help. Table: `docs/round2.md`.
   (0.874 → 0.881, 0.774 → 0.828, 0.870 → 0.883).
 - But the average gain over all checkpoints is small (+0.002 zalign, +0.005 both),
   and on the untouched test region zalign alone was slightly worse on average
-  (−0.005), mostly from early checkpoints. "Both" is the safe way to use it.
+  (−0.005), mostly from early checkpoints. So zalign should not be used alone:
+  average it (D6, one command: `zalign prepare-d6`).
 - zalign removes depth variation inside a segment. The best overall depth still
   differs between segments; setting that without labels is open work.
 

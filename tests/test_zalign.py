@@ -71,3 +71,26 @@ def test_mean_command(tmp_path):
     assert main(["mean", str(tmp_path / "a.tif"), str(tmp_path / "b.tif"), str(tmp_path / "m.tif")]) == 0
     m = tifffile.imread(tmp_path / "m.tif")
     assert m.dtype == np.uint8 and np.all(m == 126)  # rint(125.5) rounds half to even
+
+
+def test_prepare_d6_matches_single_runs(tmp_path):
+    import zarr
+    from zalign.cli import main
+    from zalign.io import write_input_zarr
+    vol, _ = sheet_stack(H=192, W=224)
+    src = tmp_path / "sv.zarr"
+    g = zarr.open_group(str(src), mode="w", zarr_format=2)
+    g.create_array("2", shape=vol.shape, chunks=vol.shape, dtype=np.uint8)[:] = vol
+    assert main(["prepare-d6", str(src), str(tmp_path / "d6")]) == 0
+    singles = {"official": ["--mode", "none"], "official_m4": ["--mode", "none", "--extra-shift", "-4"],
+               "official_p4": ["--mode", "none", "--extra-shift", "4"], "zalign": [],
+               "zalign_m4": ["--extra-shift", "-4"], "zalign_p4": ["--extra-shift", "4"]}
+    for name, opts in singles.items():
+        one = tmp_path / f"{name}.zarr"
+        assert main(["prepare", str(src), str(one), *opts]) == 0
+        a = zarr.open_group(str(one), mode="r")["0"][:]
+        b = zarr.open_group(str(tmp_path / "d6" / f"{name}.zarr"), mode="r")["0"][:]
+        assert a.shape == (OUTPUT_Z,) + vol.shape[1:]
+        assert np.array_equal(a, b), name
+    assert np.array_equal(zarr.open_group(str(tmp_path / "d6" / "official.zarr"), mode="r")["0"][:],
+                          official_pool(vol))

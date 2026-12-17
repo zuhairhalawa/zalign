@@ -37,7 +37,9 @@ What this says:
 - **Across all checkpoints the average gain is small** (+0.002 for zalign alone,
   +0.005 for both). On the untouched test region, zalign alone was slightly worse
   on average (−0.005); the early checkpoints (step 10k–20k) lose the most.
-- **"Both" is the safe way to use it:** better on 28 of 42 pairs, worst loss −0.012.
+- **Do not use zalign alone on new data.** On the test region it lost on average.
+  Average it with the official input ("both": better on 28 of 42 pairs, worst loss
+  −0.012), or better, use D6 below.
 
 ![AUC for every checkpoint](docs/img/auc_all_checkpoints.png)
 
@@ -69,8 +71,7 @@ checkpoints:
   here. Table: [docs/round2.md](docs/round2.md). (Tiny differences from the table above
   come from rounding the averaged predictions.)
 
-To run D6: `zalign prepare` with `--extra-shift -4`, `0` and `4`, plus
-`--mode none` with the same three shifts, then `zalign mean` on the six predictions.
+To run D6: `zalign prepare-d6` (see [Use it](#use-it)).
 
 
 ## Why this matters
@@ -94,22 +95,35 @@ Today the fix is manual: try `--layer-start/--layer-end` and look. That has thre
 
 ## Use it
 
+Recommended: **D6**, the best recipe on the held-out regions. It averages the
+model over six inputs: the official one and the aligned one, each at three depths.
+
 ```bash
 pip install git+https://github.com/zuhairhalawa/zalign
-# 1. depth-aligned input (instead of prepare_9um_isotropic_input)
-zalign prepare <2.4um-surface-volume.zarr | https://...zarr> aligned.zarr --preview depth.png
-# 2. the official villa inference, unchanged
-python -m vesuvius.ink_detection.inference.infer aligned.zarr step-075000.pth pred_zalign.tif
+# 1. the six inputs (the sheet is measured once)
+zalign prepare-d6 <2.4um-surface-volume.zarr | https://...zarr> d6/ --preview depth.png
+# 2. the official villa inference, unchanged, on each of them
+for f in d6/*.zarr; do
+  python -m vesuvius.ink_detection.inference.infer "$f" step-075000.pth "${f%.zarr}.tif"
+done
+# 3. average
+zalign mean d6/*.tif pred_d6.tif
 ```
 
-For the safest result, also run the model on the official input and average the
-two predictions ("both" in the tables):
+Cheaper (two model runs instead of six): average the official input and the
+aligned one ("both" in the tables).
 
 ```bash
-python -m vesuvius.ink_detection.preprocessing.prepare_9um_isotropic_input src.zarr official.zarr
+zalign prepare <surface-volume> aligned.zarr
+zalign prepare <surface-volume> official.zarr --mode none
 python -m vesuvius.ink_detection.inference.infer official.zarr step-075000.pth pred_official.tif
+python -m vesuvius.ink_detection.inference.infer aligned.zarr step-075000.pth pred_zalign.tif
 zalign mean pred_official.tif pred_zalign.tif pred_both.tif
 ```
+
+Keep the same depth direction for every input. zalign keeps the layer order of
+the stack and does not choose a direction; if you choose it automatically, decide
+once on the official input and use that for all of them.
 
 `zalign prepare` reads level 2 of a 2.4 µm surface volume (a local path or straight
 from the open-data bucket) and writes the same Zarr layout, shape and chunking as
@@ -125,8 +139,10 @@ villa's preparation: `(21, Y, X)` uint8, group `0`, chunks `(21, 128, 128)`.
 | `--write-field f.tif` | Save the applied shift per pixel (float32) |
 | `--preview depth.png` | Save a picture of the measured sheet depth |
 
-Other commands: `zalign field <surface-volume> depth.tif` writes only the measured
-depth map; `zalign mean a.tif b.tif out.tif` averages predictions.
+Other commands: `zalign prepare-d6 <surface-volume> DIR` writes the six D6 inputs
+(byte-identical to the six `prepare` runs used in round 2, checked on PHerc. 0814);
+`zalign field <surface-volume> depth.tif` writes only the measured depth map;
+`zalign mean a.tif b.tif ... out.tif` averages predictions.
 
 Speed: the full PHerc. 0814 segment (2130 × 3455 pixels at 9.6 µm, 109 layers) takes
 23 seconds and 2.3 GB of memory on an M-series laptop CPU.
@@ -183,7 +199,8 @@ differences with care.
 
 - The gain is small on average and not consistent across checkpoints (see the
   chart). It helps most where a checkpoint responds poorly to the official input.
-  Averaging with the official input removes most of the downside.
+  zalign alone can lose on a new segment; averaging (both, or D6) removes most of
+  the downside, and about half of D6's gain comes from depth averaging alone.
 - Built and tested for 2.4 µm surface volumes pooled for the `ink_9um` family.
 - The best overall depth differs between segments (on PHerc. 0814 the models like
   the stack moved deeper; on PHerc. 0139 they do not). zalign removes the variation
@@ -192,7 +209,8 @@ differences with care.
   validated yet.
 - The sheet finder follows the brightest band near the mesh. Where two wraps touch,
   it can pick the wrong one; the field smoothing limits the damage, and the
-  preview shows where it happened.
+  preview shows where it happened. One more reason to average rather than use
+  zalign alone.
 - It moves each column along z. It does not fix the mesh itself.
 
 ## Data and licence

@@ -20,7 +20,7 @@ from matplotlib import font_manager  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "experiments"))
-from eval_heldout import bbox, load_case, read_pred  # noqa: E402
+from eval_heldout import auc_ap, bbox, load_case, read_pred  # noqa: E402
 
 PAPER = "#f3ecdd"
 INK = "#1d1a16"
@@ -60,16 +60,27 @@ def ct_layer(seg: str, roi) -> np.ndarray:
     return np.asarray(a[10, y0:y1, x0:x1]).astype(np.float32)
 
 
+D6_INPUTS = ["const_-4", "official", "const_4", "zalign_-4", "zalign", "zalign_4"]
+
+
+def variant_pred(run: Path, variant: str, seed: str, step: str, shape, eroi) -> np.ndarray:
+    """Prediction in [0, 255] as float; "D6" is the mean of the six round-2 predictions."""
+    names = D6_INPUTS if variant == "D6" else [variant]
+    return np.mean([read_pred(run / f"pred_{v}_{seed}_{step}_o+0.tif", shape, eroi).astype(np.float32)
+                    for v in names], axis=0)
+
+
 def hero(variant: str, ck: str, segs: list[str], out: Path, results: dict):
     seed, step = ck.split("/")
-    cols = ["CT, middle layer", "official input", "zalign input", "hand label (held out)"]
+    label = "D6 (recommended)" if variant == "D6" else "zalign input"
+    cols = ["CT, middle layer", "official input", label, "hand label (held out)"]
     cases = []
     for seg in segs:
         ink, val, _ = load_case(seg)
         cases.append((seg, ink, val, bbox(val, pad=8)))
     colw = 12.5 * 0.96 / 4
     heights = [colw * (r[1] - r[0]) / (r[3] - r[2]) for *_, r in cases]
-    gap, top, bottom = 0.55, 1.3, 0.15
+    gap, top, bottom = 0.55, 1.55, 0.15
     H = top + bottom + sum(heights) + gap * len(heights)
     fig = plt.figure(figsize=(12.5, H))
     ratios = []
@@ -79,15 +90,21 @@ def hero(variant: str, ck: str, segs: list[str], out: Path, results: dict):
                           left=0.02, right=0.98, top=1 - top / H, bottom=bottom / H)
     fig.text(0.02, 1 - 0.32 / H, "Same model, same weights. Only the depth of the input changes.",
              fontsize=15, weight="bold", color=INK, va="top")
-    fig.text(0.02, 1 - 0.62 / H, f"ink_9um {seed} {step} (the last published checkpoint, picked before the test region "
-             "PHerc. 1667 was scored). Held-out validation regions; AUC inside the outline. Other checkpoints gain less.",
-             fontsize=10, color=MUTED, va="top")
+    note = ("D6 = mean of the model over six inputs (official and zalign, each at three depths). "
+            if variant == "D6" else "")
+    fig.text(0.02, 1 - 0.62 / H, f"ink_9um {seed} {step}, the last published checkpoint, picked before the test region "
+             "PHerc. 1667 was scored. Held-out validation regions; AUC inside the outline.\n"
+             f"{note}Other checkpoints gain less: see the tables.",
+             fontsize=10, color=MUTED, va="top", linespacing=1.4)
     for r, (seg, ink, val, roi) in enumerate(cases):
         y0, y1, x0, x1 = roi
         run = ROOT / "runs" / seg
         eroi = bbox(val)
         po = read_pred(run / f"pred_official_{seed}_{step}_o+0.tif", ink.shape, eroi)[y0:y1, x0:x1]
-        pz = read_pred(run / f"pred_{variant}_{seed}_{step}_o+0.tif", ink.shape, eroi)[y0:y1, x0:x1]
+        pz_full = variant_pred(run, variant, seed, step, ink.shape, eroi)
+        if variant == "D6":
+            results[(seg, variant, ck)] = auc_ap(pz_full[val], ink[val])[0]
+        pz = pz_full[y0:y1, x0:x1]
         ct = ct_layer(seg, roi)
         lo, hi = np.percentile(ct[ct > 0], [1, 99]) if (ct > 0).any() else (0, 255)
         lab = np.where(val[y0:y1, x0:x1], ink[y0:y1, x0:x1].astype(float), np.nan)
@@ -197,6 +214,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--variant", default="zalign_cal")
     ap.add_argument("--checkpoint", default="seed42/step-075000")
+    ap.add_argument("--hero-variant", help="variant for the before/after picture (default --variant; D6 allowed)")
     ap.add_argument("--out", type=Path, default=ROOT / "docs" / "img")
     ap.add_argument("--why-only", action="store_true")
     ap.add_argument("--why-segment", default="pherc0139-w016")
@@ -213,7 +231,7 @@ def main():
             rows += json.load(open(f))
     res = {(r["segment"], r["variant"], r["checkpoint"]): r["auc"] for r in rows if r["offset"] == 0}
     segs = [s for s in SEGMENTS if (s, a.variant, a.checkpoint) in res]
-    hero(a.variant, a.checkpoint, segs, a.out / "before_after.png", res)
+    hero(a.hero_variant or a.variant, a.checkpoint, segs, a.out / "before_after.png", res)
     dumbbell(a.variant, rows, a.out / "auc_all_checkpoints.png")
     print("wrote", a.out)
 

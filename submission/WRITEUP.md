@@ -50,6 +50,11 @@ zalign, each also one model layer up and down): +0.007 mean AUC, better on 31 of
 42 checkpoint-region pairs. About half of that comes from depth averaging alone.
 Letting model confidence pick the depth did not help. Table: `docs/round2.md`.
 
+An independent test by another participant on five segments never used here
+([wakotow/zalign-unseen-eval](https://github.com/wakotow/zalign-unseen-eval))
+found the same: D6 +0.012 mean AUC over the official input, better on 9 of 10
+pairs and better than depth averaging alone on 9 of 10; zalign alone +0.002.
+
 ## Honest limits
 
 - The last published checkpoint (seed42 step-75000) improves on all three regions

@@ -32,8 +32,9 @@ each validation mask. I built the method on PHerc. 0814 and 0139, then froze it
 What this says:
 
 - **The last published checkpoint (seed42 step-75000) improves on all three
-  regions:** 0.874 → 0.881, 0.774 → 0.828, 0.870 → 0.883. It was the checkpoint
-  in the picture above before the test region was scored.
+  regions:** with zalign alone 0.874 → 0.881, 0.774 → 0.828, 0.870 → 0.883. I picked
+  it for the picture before the test region was scored. The picture now shows D6
+  (round 2 below): 0.884, 0.821, 0.889.
 - **Across all checkpoints the average gain is small** (+0.002 for zalign alone,
   +0.005 for both). On the untouched test region, zalign alone was slightly worse
   on average (−0.005); the early checkpoints (step 10k–20k) lose the most.
@@ -72,6 +73,28 @@ checkpoints:
   come from rounding the averaged predictions.)
 
 To run D6: `zalign prepare-d6` (see [Use it](#use-it)).
+
+### Independent test on five more segments
+
+wakotow tested zalign on five segments never used here (PHerc. 0009B ag487,
+PHerc. 0500P2, PHerc. 0841 ag144, ag174 and w00), with the seed42 and seed43
+checkpoints at steps 50k and 75k:
+[wakotow/zalign-unseen-eval](https://github.com/wakotow/zalign-unseen-eval).
+AUC change against the official input, from `results/results_new_segments.json`
+there (forward direction):
+
+| Method | Pairs | Mean | Better | Worst |
+| --- | --- | --- | --- | --- |
+| zalign | 20 | +0.0021 | 13/20 | -0.0229 |
+| both | 20 | +0.0052 | 18/20 | -0.0083 |
+| D3o (control) | 10 (75k only) | +0.0076 | 10/10 | +0.0012 |
+| D6 | 10 (75k only) | +0.0118 | 9/10 | -0.0021 |
+
+Same pattern as on my three regions: zalign alone is not safe, averaging is. D6 also beat
+the depth-averaging control on 9 of 10 pairs, so the alignment adds something on
+unseen data too. That repo also has an optional damping step for places where two
+wraps touch; on its frozen test it kept D6 from ever losing to the official input,
+with about the same mean gain.
 
 
 ## Why this matters

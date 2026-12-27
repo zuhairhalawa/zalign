@@ -116,15 +116,57 @@ Today the fix is manual: try `--layer-start/--layer-end` and look. That has thre
 
 ![The measured sheet against the mesh](docs/img/why.png)
 
+## Setup
+
+zalign alone (makes the inputs, Python 3.10 or newer):
+
+```bash
+pip install git+https://github.com/zuhairhalawa/zalign
+```
+
+To run the ink model as well you need the official code from
+[villa](https://github.com/ScrollPrize/villa) (Python 3.14) and a checkpoint from
+[scrollprize/ink_9um](https://huggingface.co/scrollprize/ink_9um). This uses
+[uv](https://docs.astral.sh/uv/) and skips the parts of villa that ink inference does
+not need:
+
+```bash
+# only the two villa folders that are needed
+git clone --depth 1 --filter=blob:none --sparse https://github.com/ScrollPrize/villa
+git -C villa sparse-checkout set vesuvius vc_reader
+
+uv venv --python 3.14 ink && source ink/bin/activate
+uv pip install ./villa/vc_reader --config-settings=cmake.define.VC_READER_ENABLE_CUDA=OFF
+uv pip install -e ./villa/vesuvius torch tqdm einops timm
+uv pip install git+https://github.com/zuhairhalawa/zalign
+
+# one checkpoint (138 MB); the other 13 are in the same place
+curl -LO https://huggingface.co/scrollprize/ink_9um/resolve/main/hybrid_3d2d-seed42/step-075000.pth
+```
+
+`vc_reader` is compiled from source (a few minutes) and needs some system libraries first.
+On a Mac:
+
+```bash
+brew install boost c-blosc c-blosc2 concurrentqueue nlohmann-json zstd lz4 libtiff libpng jpeg-turbo pkgconf
+```
+
+For Ubuntu, see the list in
+[villa's README](https://github.com/ScrollPrize/villa/blob/main/vesuvius/README.md#installation).
+I checked these steps on an Apple Silicon Mac with villa at `9adb258` (27 Dec 2026).
+
 ## Use it
 
 Recommended: **D6**, the best recipe on the held-out regions. It averages the
 model over six inputs: the official one and the aligned one, each at three depths.
 
+Set up zalign, the official ink code and a model file first (see [Setup](#setup)).
+
 ```bash
-pip install git+https://github.com/zuhairhalawa/zalign
+# a 2.4 µm surface volume: a local path or a link, here the PHerc. 0814 segment
+VOL=https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0814/segments/20260226000000-46527_2um_try2/surface-volumes/2.399um-0.22m-78keV-volume-20260309142202.zarr
 # 1. the six inputs (the sheet is measured once)
-zalign prepare-d6 <2.4um-surface-volume.zarr | https://...zarr> d6/ --preview depth.png
+zalign prepare-d6 "$VOL" d6/ --preview depth.png
 # 2. the official villa inference, unchanged, on each of them
 for f in d6/*.zarr; do
   python -m vesuvius.ink_detection.inference.infer "$f" step-075000.pth "${f%.zarr}.tif"

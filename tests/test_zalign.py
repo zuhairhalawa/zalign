@@ -94,3 +94,30 @@ def test_prepare_d6_matches_single_runs(tmp_path):
         assert np.array_equal(a, b), name
     assert np.array_equal(zarr.open_group(str(tmp_path / "d6" / "official.zarr"), mode="r")["0"][:],
                           official_pool(vol))
+
+
+def reference_pool(vol, shift):
+    """The original full-stack sampling rule, before streaming the layer pairs."""
+    start, stop = centered_slice(vol.shape[0], INPUT_Z)
+    planes = sample_layers(vol, np.arange(start, stop, dtype=np.float32), shift)
+    grouped = planes.reshape(OUTPUT_Z, 4, *vol.shape[1:])
+    return np.rint(grouped.mean(axis=1)).astype(np.uint8)
+
+
+@pytest.mark.parametrize("depth", [84, 85, 109, 118])
+def test_streaming_pool_matches_reference(depth):
+    rng = np.random.default_rng(depth)
+    vol = rng.integers(0, 256, size=(depth, 29, 70), dtype=np.uint8)[:, :, ::2]
+    shift = rng.uniform(-16, 16, size=(29, 70)).astype(np.float32)[:, ::2]
+    # Include sub-layer rounding at integer boundaries and sampling past either end.
+    shift[0, :8] = [-200, -12, -1.000001, -0.000001, 0, 0.999999, 12, 200]
+    expected = reference_pool(vol, shift)
+    assert np.array_equal(pool_21(vol, shift, tile=16), expected)
+    assert np.array_equal(pool_21(vol, shift), expected)
+
+
+@pytest.mark.parametrize("depth,offset", [(109, -4), (109, 4), (84, -4), (85, 4), (109, 0.5)])
+def test_constant_shift_pool_matches_reference(depth, offset):
+    vol = np.random.default_rng(4).integers(0, 256, (depth, 19, 23), dtype=np.uint8)
+    shift = np.full(vol.shape[1:], offset, np.float32)
+    assert np.array_equal(pool_21(vol, shift, tile=13), reference_pool(vol, shift))

@@ -1,7 +1,10 @@
 """zalign command line.
 
   zalign prepare SRC OUT     write a depth-aligned 21-layer input for 9 µm ink models
-  zalign prepare-d6 SRC DIR  write the six inputs of the D6 recipe (recommended)
+  zalign prepare-d4 SRC DIR  write the four outer depth inputs
+  zalign prepare-d6 SRC DIR  write the six inputs of the D6 recipe
+  zalign detect SRC CKPT [CKPT] OUT.tif
+                             predict ink with one or two villa checkpoints
   zalign field SRC OUT.tif   write only the measured sheet-depth map (and a preview)
   zalign mean A.tif B.tif [...] OUT.tif
                              average ink predictions (e.g. the six D6 predictions)
@@ -114,8 +117,12 @@ D6_SET = (  # (name, local alignment?, extra shift in 2.4 µm layers)
 )
 
 
-def cmd_prepare_d6(a) -> int:
-    """Measure the sheet once, then write the six D6 inputs into one folder."""
+D4_SET = tuple(row for row in D6_SET if row[2] != 0)
+
+
+def cmd_prepare_set(a) -> int:
+    """Measure the sheet once, then write the requested input set."""
+    variants = D4_SET if a.recipe == "d4" else D6_SET
     t0 = time.time()
     src = open_level(a.src, a.level)
     if len(src.shape) != 3 or src.dtype != np.uint8:
@@ -124,11 +131,15 @@ def cmd_prepare_d6(a) -> int:
         raise SystemExit(f"need at least {INPUT_Z} layers of 2.4 µm data, got {src.shape[0]}")
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    if not a.overwrite and any((out / f"{name}.zarr").exists() for name, _, _ in variants):
+        raise SystemExit(f"An input already exists in {out} (use --overwrite)")
+    if a.recipe == "d4" and any((out / f"{k}.zarr").exists() for k in ("official", "zalign")):
+        raise SystemExit("D6 center inputs are present. Choose a separate D4 output directory.")
     print(f"reading {a.src} level {a.level} {tuple(src.shape)}", flush=True)
     vol = np.asarray(src[:])
     field = estimate_field(vol, FieldParams(max_shift=a.max_shift))
     local, ref = compute_shift(field, "local", None, 0.0)
-    for name, aligned, extra in D6_SET:
+    for name, aligned, extra in variants:
         if aligned:
             data = pool_21(vol, local + np.float32(extra))
         elif extra:
@@ -137,15 +148,16 @@ def cmd_prepare_d6(a) -> int:
             data = pool_21(vol)
         attrs = {"format": FORMAT_TAG, "source": str(a.src), "source_level": str(a.level),
                  "source_shape_zyx": list(vol.shape),
-                 "zalign": {"set": "d6", "input": name, "aligned": aligned, "extra_shift": extra,
+                 "zalign": {"set": a.recipe, "input": name, "aligned": aligned, "extra_shift": extra,
                             "reference_shift": ref if aligned else 0.0}}
         write_input_zarr(out / f"{name}.zarr", data, attrs, overwrite=a.overwrite)
         print(f"wrote {out / (name + '.zarr')}", flush=True)
     if a.preview:
         save_preview(Path(a.preview), field.shift, field.confidence > 0)
     print(json.dumps(field.stats, indent=1))
-    print(f"done in {time.time() - t0:.1f}s. Run the ink model on each of the six inputs, "
-          f"then: zalign mean <six prediction TIFFs> pred_d6.tif")
+    flag = " --smooth" if a.recipe == "d4" else ""
+    print(f"done in {time.time() - t0:.1f}s. Run the model on the {len(variants)} inputs, "
+          f"then use zalign mean{flag} <prediction TIFFs> pred_{a.recipe}.tif")
     return 0
 
 
@@ -170,7 +182,12 @@ def cmd_mean(a) -> int:
         raise SystemExit(f"shapes differ: {[x.shape for x in arrs]}")
     dtype = arrs[0].dtype
     m = np.mean([x.astype(np.float32) for x in arrs], axis=0)
-    if np.issubdtype(dtype, np.integer):
+    if a.smooth:
+        from scipy.ndimage import gaussian_filter
+        if m.ndim != 2:
+            raise SystemExit("--smooth expects 2D prediction maps")
+        m = gaussian_filter(m, 5)
+    elif np.issubdtype(dtype, np.integer):
         m = np.rint(m).astype(dtype)
     tifffile.imwrite(a.out, m, compression="zlib")
     print(f"wrote {a.out} {m.shape} {m.dtype}")
@@ -198,14 +215,15 @@ def main(argv=None) -> int:
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(func=cmd_prepare)
 
-    d = sub.add_parser("prepare-d6", help="write the six inputs of the D6 recipe (recommended)")
-    d.add_argument("src", help="2.4 µm surface volume (OME-Zarr group, path or https URL)")
-    d.add_argument("out", help="output folder; gets official*.zarr and zalign*.zarr")
-    d.add_argument("--level", default="2", help="pyramid level to read (default 2 = 9.6 µm XY)")
-    d.add_argument("--max-shift", type=int, default=12, help="largest correction per region (2.4 µm layers)")
-    d.add_argument("--preview", help="also write a PNG of the measured sheet depth")
-    d.add_argument("--overwrite", action="store_true")
-    d.set_defaults(func=cmd_prepare_d6)
+    for recipe, count in (("d4", 4), ("d6", 6)):
+        d = sub.add_parser(f"prepare-{recipe}", help=f"write the {count} inputs of {recipe.upper()}")
+        d.add_argument("src", help="2.4 µm surface volume (OME-Zarr group, path or https URL)")
+        d.add_argument("out", help="output folder; gets official*.zarr and zalign*.zarr")
+        d.add_argument("--level", default="2", help="pyramid level to read (default 2 = 9.6 µm XY)")
+        d.add_argument("--max-shift", type=int, default=12, help="largest correction per region (2.4 µm layers)")
+        d.add_argument("--preview", help="also write a PNG of the measured sheet depth")
+        d.add_argument("--overwrite", action="store_true")
+        d.set_defaults(func=cmd_prepare_set, recipe=recipe)
 
     f = sub.add_parser("field", help="measure the sheet depth only")
     f.add_argument("src")
@@ -216,7 +234,13 @@ def main(argv=None) -> int:
 
     m = sub.add_parser("mean", help="average ink predictions made from different inputs")
     m.add_argument("files", nargs="+", metavar="TIFF", help="two or more prediction TIFFs, then the output path")
+    m.add_argument("--smooth", action="store_true",
+                   help="Gaussian sigma 5 after averaging, float32 output in the input score range")
     m.set_defaults(func=cmd_mean)
+
+    from .detect import register
+
+    register(sub)
 
     a = ap.parse_args(argv)
     return a.func(a)

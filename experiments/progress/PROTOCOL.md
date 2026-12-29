@@ -1,0 +1,9 @@
+# December follow-up
+
+The original three validation masks have been seen. Score every published checkpoint again, including the unmodified center input, D3o, D6, and the smoothed controls. Test four inputs (official ±4 raw layers, aligned ±4 raw layers) and an exploratory pair (official −4, aligned +4). Apply a Gaussian with sigma 5 pixels to the mean of the raw prediction maps before scoring. Score in float32, using half credit for ROC AUC ties and one precision per distinct threshold for average precision. The adaptive and other spatial ensembles use the same work windows, with seed42 and seed43 at 75k. All use forward depth.
+
+## Additional test fixed before inference
+
+Use the 17 regions in regions.json on PHerc. 0009B, 0500P2 and 0841. These are new rectangles on known scrolls. Compare the four-input method with original D6 on each of the 75k checkpoints (42 and 43) and report all rows, even losses. Include the same smoothing on D6 and on depth-only predictions, and the four-input result before smoothing. The pair is exploratory. Keep both mean change across region/checkpoint pairs and the mean across scrolls. These are repeated measurements, not 34 independent scrolls.
+
+For each segment, work at level 2 of the specified surface and the September 2026 labels. Start with the supervision mask, intersecting the validation mask if the latter is a nonempty smaller mask. On a row-major 128-pixel grid, require 384×384 scoring regions with 128 pixels of context on all sides, at least 49,152 valid pixels and at least 5,000 examples of each class. Exclude the earlier pilot windows listed in the manifest. Permute candidates with NumPy default_rng(4883) per segment, greedily retaining every window whose 640×640 input is disjoint from all retained or excluded windows on that segment. No score is used for selection. Ink labels are read only for eligibility and evaluation. No tuning on these 17 regions.

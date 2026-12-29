@@ -1,0 +1,148 @@
+[
+  {
+    "name": "pherc0009b-ag487",
+    "scroll": "PHerc. 0009B",
+    "sv": "PHerc0009B/segments/20250919125754-auto_grown_20250919055754487_inp_hr/surface-volumes/2.401um-0.35m-77keV-volume-20250820154339.zarr",
+    "lbl": "PHerc0009B/segments/20250919125754-auto_grown_20250919055754487_inp_hr/ink-labels/2.401um-volume-20250820154339/20260918",
+    "excluded": [
+      [
+        5376,
+        2176
+      ],
+      [
+        4736,
+        3712
+      ]
+    ],
+    "regions": [
+      [
+        5504,
+        3072
+      ]
+    ]
+  },
+  {
+    "name": "pherc0500p2-seg1",
+    "scroll": "PHerc. 0500P2",
+    "sv": "PHerc0500P2/segments/20250825181859--1/surface-volumes/2.215um-0.4m-111keV-volume-20250526151718.zarr",
+    "lbl": "PHerc0500P2/segments/20250825181859--1/ink-labels/2.215um-volume-20250526151718/20260918",
+    "excluded": [
+      [
+        2688,
+        1280
+      ],
+      [
+        4864,
+        1280
+      ]
+    ],
+    "regions": [
+      [
+        3072,
+        2048
+      ],
+      [
+        3456,
+        1152
+      ],
+      [
+        4096,
+        1152
+      ],
+      [
+        4864,
+        2048
+      ],
+      [
+        4608,
+        256
+      ],
+      [
+        1920,
+        1280
+      ],
+      [
+        2944,
+        512
+      ]
+    ]
+  },
+  {
+    "name": "pherc0841-ag144",
+    "scroll": "PHerc. 0841",
+    "sv": "PHerc0841/segments/20260220214732-auto_grown_20260220144552896/surface-volumes/2.403um-0.22m-77keV-volume-20260319124803.zarr",
+    "lbl": "PHerc0841/segments/20260220214732-auto_grown_20260220144552896/ink-labels/2.403um-volume-20260319124803/20260918",
+    "excluded": [
+      [
+        2560,
+        1664
+      ]
+    ],
+    "regions": [
+      [
+        1024,
+        2688
+      ],
+      [
+        768,
+        1792
+      ],
+      [
+        2432,
+        2944
+      ]
+    ]
+  },
+  {
+    "name": "pherc0841-ag174",
+    "scroll": "PHerc. 0841",
+    "sv": "PHerc0841/segments/20260221022814-auto_grown_20260220174252405/surface-volumes/2.403um-0.22m-77keV-volume-20260319124803.zarr",
+    "lbl": "PHerc0841/segments/20260221022814-auto_grown_20260220174252405/ink-labels/2.403um-volume-20260319124803/20260918",
+    "excluded": [
+      [
+        1152,
+        2304
+      ]
+    ],
+    "regions": [
+      [
+        512,
+        2432
+      ],
+      [
+        1664,
+        1024
+      ],
+      [
+        1408,
+        2944
+      ]
+    ]
+  },
+  {
+    "name": "pherc0841-w00",
+    "scroll": "PHerc. 0841",
+    "sv": "PHerc0841/segments/20260220213127-w00/surface-volumes/2.403um-0.22m-77keV-volume-20260319124803.zarr",
+    "lbl": "PHerc0841/segments/20260220213127-w00/ink-labels/2.403um-volume-20260319124803/20260918",
+    "excluded": [
+      [
+        1536,
+        3072
+      ]
+    ],
+    "regions": [
+      [
+        3072,
+        2688
+      ],
+      [
+        2304,
+        2944
+      ],
+      [
+        640,
+        3200
+      ]
+    ]
+  }
+]

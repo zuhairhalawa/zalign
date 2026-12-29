@@ -3,7 +3,7 @@
 **Put the papyrus where the ink model expects it.**
 
 The surface volumes that ink models read are cut along a mesh. The mesh is
-smooth; the papyrus sheet is not. In places the sheet sits 20–30 µm above or below
+smooth, but the papyrus can shift relative to it. In places the sheet sits 20–30 µm above or below
 the middle layer, and the `ink_9um` models are sensitive to that.
 
 zalign measures the sheet depth region by region from the CT intensity alone
@@ -11,9 +11,37 @@ zalign measures the sheet depth region by region from the CT intensity alone
 the stack exactly as villa's `prepare_9um_isotropic_input` does. The official villa
 ink inference runs on the result unchanged.
 
-![Before and after on the held-out regions](docs/img/before_after.png)
+## Four passes for ink detection
+
+**D4 is the recommended starting point for fine scans.** It runs the same
+`ink_9um` checkpoint one layer above and below each of two references, the mesh
+and the measured sheet. It averages those four maps and applies a Gaussian
+filter with a five-pixel standard deviation. No retraining is needed.
+
+| Mean ROC AUC | Official center | Previous D6 | D6 + same filter | D4 | D4 wins vs previous D6 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 17 new regions × 2 checkpoints | 0.84500 | 0.85808 | 0.86226 | **0.86389** | 30/34 |
+| 3 public validation masks × 14 checkpoints | 0.87812 | 0.88509 | 0.89014 | **0.89057** | 42/42 |
+
+Most of the increase over D6 comes from filtering. D4 also saves two passes.
+On a PHerc. 0009B crop the median time with one loaded model fell from **3.98 s
+to 2.67 s** on Apple MPS. If you already have the six prediction TIFFs,
+`zalign mean --smooth d6/*.tif scores.tif` gives the filtered D6 result without
+another model run.
+
+The 17 regions come from five surfaces of three previously studied scrolls.
+The original validation masks were also seen during development. These numbers
+measure ink ranking. Thin strokes can blur, and some individual regions lose.
+
+[Try one public crop](#use-it) · [Results, controls and reproduction](docs/progress.md) · [Detector options](docs/detect.md)
+
+![Official input, D6, D4 and the reference ink on three public validation regions](docs/img/d4-public.png)
 
 ## Results, honestly
+
+### Original alignment study
+
+![Before and after on the held-out regions](docs/img/before_after.png)
 
 All 14 published `ink_9um` checkpoints, scored on the three held-out validation
 regions of the public `ink_9um` labels (no checkpoint trained on them). AUC inside
@@ -40,7 +68,7 @@ What this says:
   on average (−0.005); the early checkpoints (step 10k–20k) lose the most.
 - **Do not use zalign alone on new data.** On the test region it lost on average.
   Average it with the official input ("both": better on 28 of 42 pairs, worst loss
-  −0.012), or better, use D6 below.
+  −0.012), or use one of the multi-depth methods.
 
 ![AUC for every checkpoint](docs/img/auc_all_checkpoints.png)
 
@@ -64,19 +92,19 @@ checkpoints:
 | Pick | +0.0035 | +0.0022 | -0.0055 | +0.0001 | 18/42 | -0.0429 |
 
 - **D6** (mean of six inputs: official, ±1 model layer, zalign, zalign ±1) is the
-  best recipe: +0.007 on average, better on 31 of 42, worst −0.010.
+  best recipe in round 2. Its mean gain was +0.007 with 31 wins in 42 pairs.
 - About half of that comes from depth averaging alone (the control **D3o**, without
   zalign: +0.0035). zalign adds the other half.
 - Letting confidence pick one depth did not work (+0.000).
-- Nothing reached the +0.01 gain on every region that I set as the bar, so I stopped
-  here. Table: [docs/round2.md](docs/round2.md). (Tiny differences from the table above
+- Nothing reached the +0.01 gain on every region that I set as the bar, so I ended
+  [round 2](docs/round2.md) there. (Tiny differences from the table above
   come from rounding the averaged predictions.)
 
 To run D6: `zalign prepare-d6` (see [Use it](#use-it)).
 
 ### Independent test on five more segments
 
-wakotow tested zalign on five segments never used here (PHerc. 0009B ag487,
+wakotow tested zalign on five segments outside the original study (PHerc. 0009B ag487,
 PHerc. 0500P2, PHerc. 0841 ag144, ag174 and w00), with the seed42 and seed43
 checkpoints at steps 50k and 75k:
 [wakotow/zalign-unseen-eval](https://github.com/wakotow/zalign-unseen-eval).
@@ -90,7 +118,7 @@ there (forward direction):
 | D3o (control) | 10 (75k only) | +0.0076 | 10/10 | +0.0012 |
 | D6 | 10 (75k only) | +0.0118 | 9/10 | -0.0021 |
 
-Same pattern as on my three regions: zalign alone is not safe, averaging is. D6 also beat
+Averaging reduced the worst loss on those five segments. D6 also beat
 the depth-averaging control on 9 of 10 pairs, so the alignment adds something on
 unseen data too. That repo also has an optional damping step for places where two
 wraps touch; on its frozen test it kept D6 from ever losing to the official input,
@@ -153,14 +181,25 @@ brew install boost c-blosc c-blosc2 concurrentqueue nlohmann-json zstd lz4 libti
 
 For Ubuntu, see the list in
 [villa's README](https://github.com/ScrollPrize/villa/blob/main/vesuvius/README.md#installation).
-I checked these steps on an Apple Silicon Mac with villa at `9adb258` (27 Dec 2026).
+The original setup used villa at `9adb258`. The D4 detector was tested on Apple
+Silicon with [villa at `a546cf2`](https://github.com/ScrollPrize/villa/tree/a546cf25691a1349053e6cca87c2fa86c13c1dac) and Python 3.14.
 
 ## Use it
 
-Recommended: **D6**, the best recipe on the held-out regions. It averages the
-model over six inputs: the official one and the aligned one, each at three depths.
+After [setup](#setup), try this public PHerc. 0009B crop. It reads the selected
+area plus context from the open-data bucket and writes a 384 × 384 float32
+TIFF of ink scores between 0 and 1. Higher scores mean stronger evidence for ink.
 
-Set up zalign, the official ink code and a model file first (see [Setup](#setup)).
+```bash
+VOL=https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0009B/segments/20250919125754-auto_grown_20250919055754487_inp_hr/surface-volumes/2.401um-0.35m-77keV-volume-20250820154339.zarr
+zalign detect "$VOL" step-075000.pth ink.tif --roi 5504 5888 3072 3456 --preset d4 --direction forward
+```
+
+The [detector guide](docs/detect.md) covers native scans, a second checkpoint,
+direction, and how to use `zalign prepare-d4` with your own inference runner.
+Use a region of interest for large scans. Omitting it reads the entire level.
+
+### Reproduce the previous D6 workflow
 
 ```bash
 # a 2.4 µm surface volume: a local path or a link, here the PHerc. 0814 segment
@@ -209,7 +248,7 @@ Other commands: `zalign prepare-d6 <surface-volume> DIR` writes the six D6 input
 `zalign field <surface-volume> depth.tif` writes only the measured depth map;
 `zalign mean a.tif b.tif ... out.tif` averages predictions.
 
-Speed: the full PHerc. 0814 segment (2130 × 3455 pixels at 9.6 µm, 109 layers) takes
+In the original implementation the full PHerc. 0814 segment (2130 × 3455 pixels at 9.6 µm, 109 layers) took
 23 seconds and 2.3 GB of memory on an M-series laptop CPU.
 
 ## How it works
@@ -226,6 +265,9 @@ Speed: the full PHerc. 0814 segment (2130 × 3455 pixels at 9.6 µm, 109 layers)
    and pool 4 → 1, exactly like `prepare_9um_isotropic_input`.
 
 ## Reproduce
+
+For D4 and all controls, follow the [December reproduction guide](docs/progress.md#reproduce).
+The commands below are for the original alignment study.
 
 ```bash
 # data: level 2 of the surface volume around each validation region, the labels, the checkpoints
@@ -266,7 +308,8 @@ differences with care.
   chart). It helps most where a checkpoint responds poorly to the official input.
   zalign alone can lose on a new segment; averaging (both, or D6) removes most of
   the downside, and about half of D6's gain comes from depth averaging alone.
-- Built and tested for 2.4 µm surface volumes pooled for the `ink_9um` family.
+- The D4 results above cover 2.2–2.4 µm scans pooled for `ink_9um`. Native
+  8–9 µm scans and automated choice of layer direction are experimental.
 - The best overall depth differs between segments (on PHerc. 0814 the models like
   the stack moved deeper; on PHerc. 0139 they do not). zalign removes the variation
   *inside* a segment; it does not guess that overall depth. A label-free way to set

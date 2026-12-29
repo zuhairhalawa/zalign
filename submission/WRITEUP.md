@@ -2,6 +2,20 @@
 
 **Repository:** https://github.com/zuhairhalawa/zalign (MIT)
 
+## December follow-up
+
+The [four-pass detector](../docs/detect.md) combines the original local alignment
+with depth averaging and light spatial smoothing. On 17 new regions of PHerc.
+0009B, 0500P2 and 0841, mean ROC AUC increased from 0.85808 for the previous
+six-pass method to **0.86389** for D4. D4 won 30 of 34 comparisons with the same
+two 75k checkpoints scored separately. Smoothed D6 reached 0.86226, so the
+filter accounts for much of the gain. On one crop, D4 cut the median runtime
+with a loaded model from 3.98 to 2.67 seconds.
+
+[See all comparisons, losses and reproduction commands](../docs/progress.md).
+The original alignment study follows. Its test region was already known when
+developing D4.
+
 ## The problem
 
 The `ink_9um` models read a 21-layer stack pooled from a 2.4 µm surface volume,
@@ -50,7 +64,7 @@ zalign, each also one model layer up and down): +0.007 mean AUC, better on 31 of
 42 checkpoint-region pairs. About half of that comes from depth averaging alone.
 Letting model confidence pick the depth did not help. Table: `docs/round2.md`.
 
-An independent test by another participant on five segments never used here
+An independent test by another participant on five segments outside the original study
 ([wakotow/zalign-unseen-eval](https://github.com/wakotow/zalign-unseen-eval))
 found the same: D6 +0.012 mean AUC over the official input, better on 9 of 10
 pairs and better than depth averaging alone on 9 of 10; zalign alone +0.002.
@@ -62,7 +76,7 @@ pairs and better than depth averaging alone on 9 of 10; zalign alone +0.002.
 - But the average gain over all checkpoints is small (+0.002 zalign, +0.005 both),
   and on the untouched test region zalign alone was slightly worse on average
   (−0.005), mostly from early checkpoints. So zalign should not be used alone:
-  average it (D6, one command: `zalign prepare-d6`).
+  combine aligned and mesh-based predictions, as D4 and D6 do.
 - zalign removes depth variation inside a segment. The best overall depth still
   differs between segments; setting that without labels is open work.
 
